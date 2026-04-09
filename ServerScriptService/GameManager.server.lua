@@ -1,25 +1,33 @@
 -- GameManager.server.lua
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
-local DataStoreService = game:GetService("DataStoreService")
 local ServerStorage = game:GetService("ServerStorage")
 
 local basesFolder = Workspace:WaitForChild("Bases")
-local playerDatos = DataStoreService:GetDataStore("BrainrotData_v1")
+local DataManager = require(game:GetService("ServerScriptService"):WaitForChild("DataManager"))
 
 local COSTO_BASE = 500
 local ALTURA_POR_NIVEL = 15 
 
-local function ExpandBase(player, base, promptMejora)
+local function ExpandBase(player, base, promptMejora, fromSave)
 	local nivelActual = base:GetAttribute("Nivel") or 1
-	local costo = nivelActual * COSTO_BASE
+	local costo = fromSave and 0 or (nivelActual * COSTO_BASE)
 	local dinero = player.leaderstats.Dinero
 
-	if dinero.Value >= costo then
-		dinero.Value -= costo 
+	if fromSave or dinero.Value >= costo then
+		if not fromSave then
+			dinero.Value -= costo 
+			if DataManager:Get(player) then
+				DataManager:Get(player).Dinero = dinero.Value
+			end
+		end
 
 		local nuevoNivel = nivelActual + 1
 		base:SetAttribute("Nivel", nuevoNivel)
+		
+		if not fromSave and DataManager:Get(player) then
+			DataManager:Get(player).BaseNivel = nuevoNivel
+		end
 
 		local template = ServerStorage:FindFirstChild("NivelTemplate")
 		if template then
@@ -41,7 +49,7 @@ end
 -- ===============================================
 -- LÓGICA DE ASIGNACIÓN MEJORADA
 -- ===============================================
-local function assignBase(player)
+local function assignBase(player, profileData)
 	local miBase = nil
 
 	-- 1. Verificamos si el jugador YA es dueño de una base (por si murió y reapareció)
@@ -94,9 +102,32 @@ local function assignBase(player)
 
 				promptMejora.Triggered:Connect(function(jugadorAccion)
 					if jugadorAccion.Name == miBase:GetAttribute("Owner") then
-						ExpandBase(jugadorAccion, miBase, promptMejora)
+						ExpandBase(jugadorAccion, miBase, promptMejora, false)
 					end
 				end)
+				
+				-- ===============================================
+				-- CARGA DE DATOS EXISTENTES EN LA BASE (RECONSTRUCCIÓN)
+				-- ===============================================
+				if profileData then
+					-- Reconstruir expansiones
+					local metaNivel = profileData.BaseNivel or 1
+					while (miBase:GetAttribute("Nivel") or 1) < metaNivel do
+						ExpandBase(player, miBase, promptMejora, true)
+					end
+					
+					-- Mantenemos un identificador indexable para las plataformas de la base, esto se usará en BaseManager.
+					local count = 1
+					for _, obj in ipairs(miBase:GetDescendants()) do
+						if obj.Name == "Plataforma" and obj:IsA("BasePart") then
+							obj:SetAttribute("GlobalID", tostring(count))
+							count += 1
+						end
+					end
+					
+					-- No instanciamos los brainrots físicamente aquí porque requerimos los prefabs de ReplicatedStorage.
+					-- BaseManager se encargará de re-renderizarlos instantes después escuchando cuando reciban dueño.
+				end
 
 				break -- Encontramos base, salimos del loop
 			end
@@ -106,12 +137,9 @@ local function assignBase(player)
 	-- 3. Teletransportamos al jugador a la base (ya sea nueva o la que ya tenía)
 	if miBase then
 		local character = player.Character or player.CharacterAdded:Wait()
-		-- Esperamos a que el HumanoidRootPart exista físicamente para evitar el "Wait" arbitrario
 		local hrp = character:WaitForChild("HumanoidRootPart")
 
-		-- Breve pausa para asegurar que el motor físico registró al personaje (evita bugs de colisión)
 		task.wait(0.1) 
-
 		hrp.CFrame = (miBase:IsA("Model") and miBase:GetPivot() or miBase.CFrame) + Vector3.new(0, 5, 0)
 	else
 		warn("No hay bases disponibles para " .. player.Name)
@@ -128,51 +156,45 @@ local function OnPlayerAdded(player)
 	dinero.Name = "Dinero"
 	dinero.Parent = leaderstats
 
-	local success, data = pcall(function()
-		return playerDatos:GetAsync(player.UserId)
-	end)
-
-	if success and data then
+	DataManager:LoadProfile(player, function(data)
+		-- 1. Sincronizar dinero
 		dinero.Value = data.Dinero or 0
-	else
-		dinero.Value = 0 
-	end
+		
+		-- 2. Sincronizar atributos de física
+		for nombreAtributo, valor in pairs(data.AtributosJugador) do
+			player:SetAttribute(nombreAtributo, valor)
+		end
+		
+		-- 3. Sincronizar niveles de tienda
+		for idMejora, nivel in pairs(data.TiendaNiveles) do
+			player:SetAttribute("Lvl_" .. idMejora, nivel)
+		end
 
-	player.CharacterAdded:Connect(function(character)
-		assignBase(player)
+		player.CharacterAdded:Connect(function(character)
+			assignBase(player, data)
+		end)
+
+		if player.Character then
+			assignBase(player, data)
+		end
 	end)
-
-	-- Si el personaje ya cargó antes de que se conectara el evento
-	if player.Character then
-		assignBase(player)
-	end
+	
+	-- Actualizar en tiempo real el dinero en el perfil por si acaso (Ej. cuando vende un item)
+	dinero.Changed:Connect(function(newVal)
+		local profileData = DataManager:Get(player)
+		if profileData then
+			profileData.Dinero = newVal
+		end
+	end)
 end
 
--- Escuchamos nuevos jugadores
 Players.PlayerAdded:Connect(OnPlayerAdded)
 
--- ¡TRUCO MULTIJUGADOR LOCAL! 
--- Capturamos a los jugadores que cargaron antes de que este script se ejecutara
 for _, player in ipairs(Players:GetPlayers()) do
 	OnPlayerAdded(player)
 end
 
-local function SaveData(player)
-	local leaderstats = player:FindFirstChild("leaderstats")
-	if leaderstats and leaderstats:FindFirstChild("Dinero") then
-		local dataToSave = { Dinero = leaderstats.Dinero.Value }
-		local success, errorMessage = pcall(function()
-			playerDatos:SetAsync(player.UserId, dataToSave)
-		end)
-		if not success then
-			warn("Error al guardar datos de " .. player.Name .. ": " .. errorMessage)
-		end
-	end
-end
-
 Players.PlayerRemoving:Connect(function(player)
-	SaveData(player)
-
 	for _, base in ipairs(basesFolder:GetChildren()) do
 		if base:GetAttribute("Owner") == player.Name then
 			base:SetAttribute("Owner", "") 
@@ -183,6 +205,16 @@ Players.PlayerRemoving:Connect(function(player)
 					child:Destroy()
 				end
 			end
+			
+			-- Destruye visualmente los brainrots pero los datos ya se conservan en DataManager
+			for _, child in ipairs(base:GetDescendants()) do
+				if child.Name == "BrainrotCargado" then 
+					child:Destroy()
+				elseif child.Name == "Plataforma" then
+					child:SetAttribute("Ocupado", false)
+					child:SetAttribute("GlobalID", nil)
+				end
+			end
 
 			local terminal = base:FindFirstChild("TerminalMejora")
 			if terminal and terminal:FindFirstChild("PromptMejora") then
@@ -191,10 +223,6 @@ Players.PlayerRemoving:Connect(function(player)
 			break
 		end
 	end
-end)
-
--- ¡SOLUCIÓN PARA STUDIO!
--- Retrasamos el cierre del servidor para darle tiempo al DataStore de guardar
-game:BindToClose(function()
-	task.wait(2) 
+	
+	DataManager:ReleaseProfile(player)
 end)
