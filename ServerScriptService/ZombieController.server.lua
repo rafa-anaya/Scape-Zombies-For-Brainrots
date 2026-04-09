@@ -1,0 +1,289 @@
+-- ZombieController.server.lua
+local ServerStorage = game:GetService("ServerStorage")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local EventoAtaqueZombie = ServerStorage:WaitForChild("EventoAtaqueZombie")
+
+-- Configuración de Combate Zombie
+local DISTANCIA_ATAQUE = 3.5 -- A cuántos studs de distancia el zombi puede golpear
+local COOLDOWN_ATAQUE = 1.5 -- Segundos que tarda el zombi entre cada golpe
+local DISTANCIA_ATAQUE_INDIRECTO = 2.5
+
+
+-- Importar los datos de las zonas
+local ZoneData = require(ServerStorage:WaitForChild("ZombieZoneData"))
+
+-- Tabla maestra para guardar la información de todos los zombis activos
+local activeZombies = {}
+local REFERENCE_WALK_SPEED = 3
+
+------------------------------------------------------
+-- FUNCIONES AUXILIARES
+------------------------------------------------------
+
+-- Verifica si un punto en el espacio está dentro de los límites de un Part (Rectángulo)
+local function IsPointInZone(point, zonePart)
+	local offset = zonePart.CFrame:PointToObjectSpace(point)
+	local size = zonePart.Size
+	-- Verificamos si el punto está dentro de los límites X y Z del bloque
+	return math.abs(offset.X) <= size.X/2 and math.abs(offset.Z) <= size.Z/2
+end
+
+-- Calcula un punto aleatorio dentro del rectángulo de la zona
+local function GetRandomPointInZone(zonePart)
+	local size = zonePart.Size
+	-- Genera números aleatorios entre -0.5 y 0.5 multiplicados por el tamaño
+	local randomX = (math.random() - 0.5) * size.X
+	local randomZ = (math.random() - 0.5) * size.Z
+
+	-- Usa CFrame para considerar la rotación de la zona en el mundo
+	local randomPointCFrame = zonePart.CFrame * CFrame.new(randomX, 0, randomZ)
+	return randomPointCFrame.Position
+end
+
+-- Lógica de visión (Producto Punto + Distancia + Raycast)
+local function CanSeePlayer(zombieData, character)
+	local playerRoot = character:FindFirstChild("HumanoidRootPart")
+	if not playerRoot then return false end
+
+	local zombieRoot = zombieData.RootPart
+	local vectorToPlayer = playerRoot.Position - zombieRoot.Position
+	local distance = vectorToPlayer.Magnitude
+
+	-- 1. Chequeo de Distancia
+	if distance > zombieData.Config.VisionRadius then return false end
+
+	-- 2. Chequeo de Ángulo (Campo de Visión)
+	local directionToPlayer = vectorToPlayer.Unit
+	local zombieLookVector = zombieRoot.CFrame.LookVector
+	local dotProduct = zombieLookVector:Dot(directionToPlayer)
+
+	if dotProduct < math.cos(math.rad(zombieData.Config.FOV / 2)) then
+		return false -- El jugador está fuera del cono visual
+	end
+
+	-- 3. Raycast (Para que no vean a través de paredes)
+	local raycastParams = RaycastParams.new()
+	raycastParams.FilterDescendantsInstances = {zombieData.Model}
+	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+
+	local result = workspace:Raycast(zombieRoot.Position, directionToPlayer * distance, raycastParams)
+
+	-- Si el rayo golpea algo que pertenece al jugador, lo está viendo
+	if result and result.Instance:IsDescendantOf(character) then
+		return true
+	end
+
+	return false
+end
+
+-- Busca al jugador más cercano que esté dentro de la visión
+local function FindVisibleTarget(zombieData)
+	local closestPlayer = nil
+	local shortestDistance = math.huge
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		local character = player.Character
+		if character and character:FindFirstChild("Humanoid") and character.Humanoid.Health > 0 then
+			if CanSeePlayer(zombieData, character) then
+				local distance = (character.HumanoidRootPart.Position - zombieData.RootPart.Position).Magnitude
+				if distance < shortestDistance then
+					shortestDistance = distance
+					closestPlayer = character
+				end
+			end
+		end
+	end
+	return closestPlayer
+end
+
+------------------------------------------------------
+-- LÓGICA DE SPAWN Y ANIMACIONES
+------------------------------------------------------
+
+local function SpawnZombie(zoneName, zoneConfig)
+	local zombieModel = zoneConfig.ZombieTemplate:Clone()
+	local humanoid = zombieModel:WaitForChild("Humanoid")
+	local rootPart = zombieModel:WaitForChild("HumanoidRootPart")
+	local animator = humanoid:WaitForChild("Animator")
+
+	
+
+	-- Optimización: Deshabilitar estados de natación, vuelo, etc.
+	local statesToDisable = {
+		Enum.HumanoidStateType.Climbing,
+		Enum.HumanoidStateType.FallingDown,
+		Enum.HumanoidStateType.Flying,
+		Enum.HumanoidStateType.Swimming,
+		Enum.HumanoidStateType.GettingUp
+	}
+	for _, state in ipairs(statesToDisable) do
+		humanoid:SetStateEnabled(state, false)
+	end
+
+	-- Posicionar el zombi aleatoriamente en la zona
+	local spawnPos = GetRandomPointInZone(zoneConfig.AreaPart)
+	-- Se añade un poco a la Y para que no se atore en el suelo
+	zombieModel:SetPrimaryPartCFrame(CFrame.new(spawnPos + Vector3.new(0, 3, 0))) 
+	zombieModel.Parent = workspace
+	
+	-- FIX DE LAG: El servidor toma control total de las físicas
+	rootPart:SetNetworkOwner(nil) 
+
+	-- Cargar animaciones
+	local idleTrack = animator:LoadAnimation(zombieModel:WaitForChild("IdleAnim"))
+	local walkTrack = animator:LoadAnimation(zombieModel:WaitForChild("WalkAnim"))
+
+	idleTrack:Play() -- Inicia en Idle
+
+	-- Determinar velocidad base aleatoria para este zombi específico
+	local baseSpeed = math.random(zoneConfig.Speed.Min, zoneConfig.Speed.Max)
+	humanoid.WalkSpeed = baseSpeed
+
+	-- Registrar en la tabla maestra
+	table.insert(activeZombies, {
+		Model = zombieModel,
+		Humanoid = humanoid,
+		RootPart = rootPart,
+		IdleTrack = idleTrack,
+		WalkTrack = walkTrack,
+		State = "Idle", -- Estados: Idle, Walk, Chase
+		Config = zoneConfig,
+		BaseSpeed = baseSpeed,
+		WalkTarget = nil,
+		StateTimer = tick(),
+		TargetCharacter = nil,
+		UltimoAtaque = 0 -- <--- NUEVA LÍNEA AÑADIDA
+	})
+end
+
+------------------------------------------------------
+-- (MÁQUINA DE ESTADOS)
+------------------------------------------------------
+
+-- Esta función evalúa a un zombi y decide qué debe hacer
+local function UpdateZombieLogic(zombieData)
+	if not zombieData.Model.Parent or zombieData.Humanoid.Health <= 0 then return end
+	
+	-- =========================================================================
+	-- NUEVA LÓGICA UNIVERSAL DE ATAQUE (Ignora el estado y el campo de visión)
+	-- =========================================================================
+	if tick() - zombieData.UltimoAtaque >= COOLDOWN_ATAQUE then
+		-- Revisamos a todos los jugadores del servidor
+		for _, player in ipairs(Players:GetPlayers()) do
+			local character = player.Character
+			if character and character:FindFirstChild("Humanoid") and character.Humanoid.Health > 0 then
+				local playerRoot = character:FindFirstChild("HumanoidRootPart")
+				if playerRoot then
+					local posZombie = zombieData.RootPart.Position
+					local posJugador = playerRoot.Position
+
+					-- Distancia en el plano X y Z (ignorando la altura Y)
+					local vectorPlano = Vector3.new(posZombie.X, 0, posZombie.Z) - Vector3.new(posJugador.X, 0, posJugador.Z)
+					local distanciaAlJugador = vectorPlano.Magnitude
+
+					-- Si un jugador "toca" o está dentro del rango del zombie
+					if distanciaAlJugador <= DISTANCIA_ATAQUE_INDIRECTO then
+						zombieData.UltimoAtaque = tick()
+						-- Disparamos el evento pasando el character del jugador
+						EventoAtaqueZombie:Fire(character)
+						break -- Evita golpear a varios jugadores en el mismo milisegundo
+					end
+				end
+			end
+		end
+	end
+	-- =========================================================================
+
+	local targetPlayer = FindVisibleTarget(zombieData)
+
+	local isTargetInArea = false
+	if targetPlayer then
+		isTargetInArea = IsPointInZone(targetPlayer.PrimaryPart.Position, zombieData.Config.AreaPart)
+	end
+
+	if targetPlayer and isTargetInArea then
+		-- ESTADO: CHASE (Persecución)
+		if zombieData.State ~= "Chase" then
+			zombieData.State = "Chase"
+			zombieData.IdleTrack:Stop()
+			if not zombieData.WalkTrack.IsPlaying then zombieData.WalkTrack:Play() end
+			
+			
+			-- 1. Actualizamos la velocidad de movimiento físico
+			zombieData.Humanoid.WalkSpeed = zombieData.BaseSpeed * zombieData.Config.ChaseSpeedMultiplier
+
+			-- 2. SINCRONIZAMOS LA ANIMACIÓN (La magia ocurre aquí)
+			local animSpeedRatio = zombieData.Humanoid.WalkSpeed / REFERENCE_WALK_SPEED
+			zombieData.WalkTrack:AdjustSpeed(animSpeedRatio)
+		end
+
+		zombieData.TargetCharacter = targetPlayer
+		zombieData.Humanoid:MoveTo(targetPlayer.PrimaryPart.Position)
+
+	else
+		-- No hay jugador a la vista, o salió del área.
+		if zombieData.State == "Chase" then
+			zombieData.State = "Idle"
+			zombieData.WalkTrack:Stop()
+			zombieData.IdleTrack:Play()
+			zombieData.Humanoid.WalkSpeed = zombieData.BaseSpeed
+			zombieData.StateTimer = tick()
+			zombieData.TargetCharacter = nil
+			zombieData.Humanoid:MoveTo(zombieData.RootPart.Position) 
+		end
+
+		if zombieData.State == "Idle" then
+			if tick() - zombieData.StateTimer > math.random(2, 4) then
+				zombieData.State = "Walk"
+				zombieData.IdleTrack:Stop()
+				zombieData.WalkTrack:Play()
+
+				-- SINCRONIZAMOS LA ANIMACIÓN PARA CAMINAR NORMAL
+				local animSpeedRatio = zombieData.BaseSpeed / REFERENCE_WALK_SPEED
+				zombieData.WalkTrack:AdjustSpeed(animSpeedRatio)
+
+				zombieData.WalkTarget = GetRandomPointInZone(zombieData.Config.AreaPart)
+				zombieData.Humanoid:MoveTo(zombieData.WalkTarget)
+			end
+
+		elseif zombieData.State == "Walk" then
+			local distanceToTarget = (zombieData.RootPart.Position - zombieData.WalkTarget).Magnitude
+
+			if distanceToTarget < 3 or (tick() - zombieData.StateTimer > 10) then
+				zombieData.State = "Idle"
+				zombieData.WalkTrack:Stop()
+				zombieData.IdleTrack:Play()
+				zombieData.StateTimer = tick()
+			end
+		end
+	end
+end
+
+------------------------------------------------------
+-- INICIALIZACIÓN Y BUCLE PRINCIPAL
+------------------------------------------------------
+
+-- 1. Spawnear a los zombis según la configuración
+for zoneName, config in pairs(ZoneData) do
+	for i = 1, config.MaxZombies do
+		SpawnZombie(zoneName, config)
+		task.wait(0.1) -- Pequeña pausa para no saturar el servidor al crear muchos a la vez
+	end
+end
+
+-- 2. Bucle infinito del "Cerebro" (Se ejecuta 10 veces por segundo)
+task.spawn(function()
+	while task.wait(0.1) do
+		for i = #activeZombies, 1, -1 do
+			local zombieData = activeZombies[i]
+
+			if zombieData.Model.Parent and zombieData.Humanoid.Health > 0 then
+				UpdateZombieLogic(zombieData)
+			else
+				-- El zombi murió, lo removemos de la tabla para liberar memoria
+				table.remove(activeZombies, i)
+			end
+		end
+	end
+end)
