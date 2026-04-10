@@ -35,7 +35,11 @@ local function ExpandBase(player, base, promptMejora, fromSave)
 			nuevaExpansion.Name = "ExpansionNivel" 
 
 			local baseCFrame = base:IsA("Model") and base:GetPivot() or base.CFrame
-			nuevaExpansion:PivotTo(baseCFrame * CFrame.new(0, ALTURA_POR_NIVEL * nivelActual, 0))
+			
+			local rotacionY = (nivelActual % 2 == 0) and math.pi or 0
+			local offsetCFrame = CFrame.new(0, ALTURA_POR_NIVEL * nivelActual, 0) * CFrame.Angles(0, rotacionY, 0)
+			
+			nuevaExpansion:PivotTo(baseCFrame * offsetCFrame)
 			nuevaExpansion.Parent = base 
 
 			local proximoCosto = nuevoNivel * COSTO_BASE
