@@ -101,8 +101,8 @@ end
 -- LÓGICA DE SPAWN Y ANIMACIONES
 ------------------------------------------------------
 
-local function SpawnZombie(zoneName, zoneConfig)
-	local zombieModel = zoneConfig.ZombieTemplate:Clone()
+local function SpawnZombie(zoneName, zoneConfig, mobConfig)
+	local zombieModel = mobConfig.Template:Clone()
 	local humanoid = zombieModel:WaitForChild("Humanoid")
 	local rootPart = zombieModel:WaitForChild("HumanoidRootPart")
 	local animator = humanoid:WaitForChild("Animator")
@@ -121,23 +121,37 @@ local function SpawnZombie(zoneName, zoneConfig)
 		humanoid:SetStateEnabled(state, false)
 	end
 
+	if mobConfig.FloatHeight then
+		humanoid.HipHeight = mobConfig.FloatHeight
+	end
+
 	-- Posicionar el zombi aleatoriamente en la zona
 	local spawnPos = GetRandomPointInZone(zoneConfig.AreaPart)
-	-- Se añade un poco a la Y para que no se atore en el suelo
-	zombieModel:SetPrimaryPartCFrame(CFrame.new(spawnPos + Vector3.new(0, 3, 0))) 
+	-- Se añade un poco a la Y según el HipHeight para que no se atore ni salga volando
+	local yOffset = 3
+	if mobConfig.FloatHeight then
+		yOffset = mobConfig.FloatHeight + 2
+	end
+	zombieModel:SetPrimaryPartCFrame(CFrame.new(spawnPos + Vector3.new(0, yOffset, 0))) 
 	zombieModel.Parent = workspace
 	
 	-- FIX DE LAG: El servidor toma control total de las físicas
 	rootPart:SetNetworkOwner(nil) 
 
 	-- Cargar animaciones
-	local idleTrack = animator:LoadAnimation(zombieModel:WaitForChild("IdleAnim"))
-	local walkTrack = animator:LoadAnimation(zombieModel:WaitForChild("WalkAnim"))
-
-	idleTrack:Play() -- Inicia en Idle
+	local idleTrack, walkTrack, mainTrack
+	
+	if mobConfig.AnimType == "Dual" then
+		idleTrack = animator:LoadAnimation(zombieModel:WaitForChild("IdleAnim"))
+		walkTrack = animator:LoadAnimation(zombieModel:WaitForChild("WalkAnim"))
+		idleTrack:Play() -- Inicia en Idle
+	elseif mobConfig.AnimType == "Single" then
+		mainTrack = animator:LoadAnimation(zombieModel:WaitForChild(mobConfig.SingleAnimName))
+		mainTrack:Play()
+	end
 
 	-- Determinar velocidad base aleatoria para este zombi específico
-	local baseSpeed = math.random(zoneConfig.Speed.Min, zoneConfig.Speed.Max)
+	local baseSpeed = math.random(mobConfig.Speed.Min, mobConfig.Speed.Max)
 	humanoid.WalkSpeed = baseSpeed
 
 	-- Registrar en la tabla maestra
@@ -147,8 +161,10 @@ local function SpawnZombie(zoneName, zoneConfig)
 		RootPart = rootPart,
 		IdleTrack = idleTrack,
 		WalkTrack = walkTrack,
+		MainTrack = mainTrack,
 		State = "Idle", -- Estados: Idle, Walk, Chase
 		Config = zoneConfig,
+		MobConfig = mobConfig,
 		BaseSpeed = baseSpeed,
 		WalkTarget = nil,
 		StateTimer = tick(),
@@ -206,16 +222,21 @@ local function UpdateZombieLogic(zombieData)
 		-- ESTADO: CHASE (Persecución)
 		if zombieData.State ~= "Chase" then
 			zombieData.State = "Chase"
-			zombieData.IdleTrack:Stop()
-			if not zombieData.WalkTrack.IsPlaying then zombieData.WalkTrack:Play() end
-			
+			if zombieData.MobConfig.AnimType == "Dual" then
+				zombieData.IdleTrack:Stop()
+				if not zombieData.WalkTrack.IsPlaying then zombieData.WalkTrack:Play() end
+			end
 			
 			-- 1. Actualizamos la velocidad de movimiento físico
-			zombieData.Humanoid.WalkSpeed = zombieData.BaseSpeed * zombieData.Config.ChaseSpeedMultiplier
+			zombieData.Humanoid.WalkSpeed = zombieData.BaseSpeed * zombieData.MobConfig.ChaseSpeedMultiplier
 
 			-- 2. SINCRONIZAMOS LA ANIMACIÓN (La magia ocurre aquí)
 			local animSpeedRatio = zombieData.Humanoid.WalkSpeed / REFERENCE_WALK_SPEED
-			zombieData.WalkTrack:AdjustSpeed(animSpeedRatio)
+			if zombieData.MobConfig.AnimType == "Dual" then
+				zombieData.WalkTrack:AdjustSpeed(animSpeedRatio)
+			elseif zombieData.MobConfig.AnimType == "Single" then
+				zombieData.MainTrack:AdjustSpeed(animSpeedRatio)
+			end
 		end
 
 		zombieData.TargetCharacter = targetPlayer
@@ -225,8 +246,12 @@ local function UpdateZombieLogic(zombieData)
 		-- No hay jugador a la vista, o salió del área.
 		if zombieData.State == "Chase" then
 			zombieData.State = "Idle"
-			zombieData.WalkTrack:Stop()
-			zombieData.IdleTrack:Play()
+			if zombieData.MobConfig.AnimType == "Dual" then
+				zombieData.WalkTrack:Stop()
+				zombieData.IdleTrack:Play()
+			elseif zombieData.MobConfig.AnimType == "Single" then
+				zombieData.MainTrack:AdjustSpeed(zombieData.BaseSpeed / REFERENCE_WALK_SPEED)
+			end
 			zombieData.Humanoid.WalkSpeed = zombieData.BaseSpeed
 			zombieData.StateTimer = tick()
 			zombieData.TargetCharacter = nil
@@ -236,12 +261,17 @@ local function UpdateZombieLogic(zombieData)
 		if zombieData.State == "Idle" then
 			if tick() - zombieData.StateTimer > math.random(2, 4) then
 				zombieData.State = "Walk"
-				zombieData.IdleTrack:Stop()
-				zombieData.WalkTrack:Play()
-
-				-- SINCRONIZAMOS LA ANIMACIÓN PARA CAMINAR NORMAL
-				local animSpeedRatio = zombieData.BaseSpeed / REFERENCE_WALK_SPEED
-				zombieData.WalkTrack:AdjustSpeed(animSpeedRatio)
+				
+				if zombieData.MobConfig.AnimType == "Dual" then
+					zombieData.IdleTrack:Stop()
+					zombieData.WalkTrack:Play()
+					-- SINCRONIZAMOS LA ANIMACIÓN PARA CAMINAR NORMAL
+					local animSpeedRatio = zombieData.BaseSpeed / REFERENCE_WALK_SPEED
+					zombieData.WalkTrack:AdjustSpeed(animSpeedRatio)
+				elseif zombieData.MobConfig.AnimType == "Single" then
+					local animSpeedRatio = zombieData.BaseSpeed / REFERENCE_WALK_SPEED
+					zombieData.MainTrack:AdjustSpeed(animSpeedRatio)
+				end
 
 				zombieData.WalkTarget = GetRandomPointInZone(zombieData.Config.AreaPart)
 				zombieData.Humanoid:MoveTo(zombieData.WalkTarget)
@@ -252,8 +282,12 @@ local function UpdateZombieLogic(zombieData)
 
 			if distanceToTarget < 3 or (tick() - zombieData.StateTimer > 10) then
 				zombieData.State = "Idle"
-				zombieData.WalkTrack:Stop()
-				zombieData.IdleTrack:Play()
+				if zombieData.MobConfig.AnimType == "Dual" then
+					zombieData.WalkTrack:Stop()
+					zombieData.IdleTrack:Play()
+				elseif zombieData.MobConfig.AnimType == "Single" then
+					zombieData.MainTrack:AdjustSpeed(zombieData.BaseSpeed / REFERENCE_WALK_SPEED)
+				end
 				zombieData.StateTimer = tick()
 			end
 		end
@@ -266,9 +300,13 @@ end
 
 -- 1. Spawnear a los zombis según la configuración
 for zoneName, config in pairs(ZoneData) do
-	for i = 1, config.MaxZombies do
-		SpawnZombie(zoneName, config)
-		task.wait(0.1) -- Pequeña pausa para no saturar el servidor al crear muchos a la vez
+	if config.Zombies then
+		for zombieKey, mobConfig in pairs(config.Zombies) do
+			for i = 1, mobConfig.MaxZombies do
+				SpawnZombie(zoneName, config, mobConfig)
+				task.wait(0.1) -- Pequeña pausa para no saturar el servidor al crear muchos a la vez
+			end
+		end
 	end
 end
 
