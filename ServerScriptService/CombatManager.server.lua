@@ -3,6 +3,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local Debris = game:GetService("Debris") -- Sirve para eliminar objetos temporalmente sin trabar el código
+local SoundManager = require(game:GetService("ServerScriptService"):WaitForChild("SoundManager"))
 
 local EventoBateo = ReplicatedStorage:WaitForChild("EventoBateo")
 local animacionCargar = ReplicatedStorage:WaitForChild("AnimacionCargar")
@@ -141,6 +142,7 @@ EventoBateo.OnServerEvent:Connect(function(attackerPlayer)
 
 				if victimPlayer then
 					-- ESCENARIO 1: Le pegamos a un JUGADOR
+					SoundManager:PlayLocalSound("RecibirDano", victimPlayer)
 					soltarBrainrots(victimPlayer, modeloVictima)
 				else
 					-- ESCENARIO 2: Le pegamos a un NPC (Zombies en el futuro)
@@ -165,7 +167,18 @@ EventoAtaqueZombie.Event:Connect(function(victimCharacter)
 		-- Reutilizamos la lógica exacta del robo entre jugadores
 		soltarBrainrots(victimPlayer, victimCharacter)
 
-		-- Aplicamos el brillo rojo para que el jugador sepa que recibió daño/impacto
-		aplicarFeedbackVisual(victimCharacter)
+		SoundManager:PlayLocalSound("RecibirDano", victimPlayer)
+
+		-- Penalización de dinero: pierde la mitad
+		local leaderstats = victimPlayer:FindFirstChild("leaderstats")
+		if leaderstats then
+			local dinero = leaderstats:FindFirstChild("Dinero")
+			if dinero then
+				dinero.Value = math.floor(dinero.Value / 2)
+			end
+		end
+
+		-- Respawnear al jugador instantáneamente (GameManager lo enviará a su base automáticamente)
+		victimPlayer:LoadCharacter()
 	end
 end)

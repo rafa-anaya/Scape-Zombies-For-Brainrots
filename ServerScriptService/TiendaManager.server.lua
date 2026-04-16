@@ -5,6 +5,7 @@ local Players = game:GetService("Players")
 local PeticionCompra = ReplicatedStorage:WaitForChild("PeticionCompra")
 local TiendaDatabase = require(ReplicatedStorage:WaitForChild("TiendaDatabase"))
 local DataManager = require(game:GetService("ServerScriptService"):WaitForChild("DataManager"))
+local SoundManager = require(game:GetService("ServerScriptService"):WaitForChild("SoundManager"))
 
 -- Los valores de inicialización ya no son necesarios en PlayerAdded porque GameManager carga los atributos desde Profile.Data
 
@@ -39,6 +40,8 @@ PeticionCompra.OnServerEvent:Connect(function(player, idMejora)
 
 		player:SetAttribute(statTarget, nuevoValorAtributo)
 		profileData.AtributosJugador[statTarget] = nuevoValorAtributo
+
+		SoundManager:PlayLocalSound("ComprarMejora", player)
 
 		-- El PlayerStatsManager detectará este cambio y actualizará las físicas automáticamente sin tocar la base de datos
 	end

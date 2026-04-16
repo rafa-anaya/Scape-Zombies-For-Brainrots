@@ -8,6 +8,7 @@ local EventoAtaqueZombie = ServerStorage:WaitForChild("EventoAtaqueZombie")
 local DISTANCIA_ATAQUE = 3.5 -- A cuántos studs de distancia el zombi puede golpear
 local COOLDOWN_ATAQUE = 1.5 -- Segundos que tarda el zombi entre cada golpe
 local DISTANCIA_ATAQUE_INDIRECTO = 2.5
+local DISTANCIA_ATAQUE_INDIRECTO_SQ = DISTANCIA_ATAQUE_INDIRECTO * DISTANCIA_ATAQUE_INDIRECTO
 
 
 -- Importar los datos de las zonas
@@ -16,6 +17,10 @@ local ZoneData = require(ServerStorage:WaitForChild("ZombieZoneData"))
 -- Tabla maestra para guardar la información de todos los zombis activos
 local activeZombies = {}
 local REFERENCE_WALK_SPEED = 3
+
+-- RaycastParams compartido (se crea UNA sola vez, se reutiliza)
+local sharedRaycastParams = RaycastParams.new()
+sharedRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
 
 ------------------------------------------------------
 -- FUNCIONES AUXILIARES
@@ -63,11 +68,9 @@ local function CanSeePlayer(zombieData, character)
 	end
 
 	-- 3. Raycast (Para que no vean a través de paredes)
-	local raycastParams = RaycastParams.new()
-	raycastParams.FilterDescendantsInstances = {zombieData.Model}
-	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+	sharedRaycastParams.FilterDescendantsInstances = {zombieData.Model}
 
-	local result = workspace:Raycast(zombieRoot.Position, directionToPlayer * distance, raycastParams)
+	local result = workspace:Raycast(zombieRoot.Position, directionToPlayer * distance, sharedRaycastParams)
 
 	-- Si el rayo golpea algo que pertenece al jugador, lo está viendo
 	if result and result.Instance:IsDescendantOf(character) then
@@ -78,11 +81,11 @@ local function CanSeePlayer(zombieData, character)
 end
 
 -- Busca al jugador más cercano que esté dentro de la visión
-local function FindVisibleTarget(zombieData)
+local function FindVisibleTarget(zombieData, cachedPlayers)
 	local closestPlayer = nil
 	local shortestDistance = math.huge
 
-	for _, player in ipairs(Players:GetPlayers()) do
+	for _, player in ipairs(cachedPlayers) do
 		local character = player.Character
 		if character and character:FindFirstChild("Humanoid") and character.Humanoid.Health > 0 then
 			if CanSeePlayer(zombieData, character) then
@@ -178,15 +181,15 @@ end
 ------------------------------------------------------
 
 -- Esta función evalúa a un zombi y decide qué debe hacer
-local function UpdateZombieLogic(zombieData)
+local function UpdateZombieLogic(zombieData, currentTime, cachedPlayers)
 	if not zombieData.Model.Parent or zombieData.Humanoid.Health <= 0 then return end
 	
 	-- =========================================================================
-	-- NUEVA LÓGICA UNIVERSAL DE ATAQUE (Ignora el estado y el campo de visión)
+	-- LÓGICA UNIVERSAL DE ATAQUE (Ignora el estado y el campo de visión)
 	-- =========================================================================
-	if tick() - zombieData.UltimoAtaque >= COOLDOWN_ATAQUE then
-		-- Revisamos a todos los jugadores del servidor
-		for _, player in ipairs(Players:GetPlayers()) do
+	if currentTime - zombieData.UltimoAtaque >= COOLDOWN_ATAQUE then
+		-- Revisamos a todos los jugadores del servidor (lista cacheada)
+		for _, player in ipairs(cachedPlayers) do
 			local character = player.Character
 			if character and character:FindFirstChild("Humanoid") and character.Humanoid.Health > 0 then
 				local playerRoot = character:FindFirstChild("HumanoidRootPart")
@@ -194,13 +197,14 @@ local function UpdateZombieLogic(zombieData)
 					local posZombie = zombieData.RootPart.Position
 					local posJugador = playerRoot.Position
 
-					-- Distancia en el plano X y Z (ignorando la altura Y)
-					local vectorPlano = Vector3.new(posZombie.X, 0, posZombie.Z) - Vector3.new(posJugador.X, 0, posJugador.Z)
-					local distanciaAlJugador = vectorPlano.Magnitude
+					-- Distancia XZ con aritmética pura (sin crear Vector3, sin raíz cuadrada)
+					local dx = posZombie.X - posJugador.X
+					local dz = posZombie.Z - posJugador.Z
+					local distSq = dx * dx + dz * dz
 
-					-- Si un jugador "toca" o está dentro del rango del zombie
-					if distanciaAlJugador <= DISTANCIA_ATAQUE_INDIRECTO then
-						zombieData.UltimoAtaque = tick()
+					-- Comparamos contra el cuadrado de la distancia (evitamos sqrt)
+					if distSq <= DISTANCIA_ATAQUE_INDIRECTO_SQ then
+						zombieData.UltimoAtaque = currentTime
 						-- Disparamos el evento pasando el character del jugador
 						EventoAtaqueZombie:Fire(character)
 						break -- Evita golpear a varios jugadores en el mismo milisegundo
@@ -211,7 +215,7 @@ local function UpdateZombieLogic(zombieData)
 	end
 	-- =========================================================================
 
-	local targetPlayer = FindVisibleTarget(zombieData)
+	local targetPlayer = FindVisibleTarget(zombieData, cachedPlayers)
 
 	local isTargetInArea = false
 	if targetPlayer then
@@ -253,13 +257,13 @@ local function UpdateZombieLogic(zombieData)
 				zombieData.MainTrack:AdjustSpeed(zombieData.BaseSpeed / REFERENCE_WALK_SPEED)
 			end
 			zombieData.Humanoid.WalkSpeed = zombieData.BaseSpeed
-			zombieData.StateTimer = tick()
+			zombieData.StateTimer = currentTime
 			zombieData.TargetCharacter = nil
 			zombieData.Humanoid:MoveTo(zombieData.RootPart.Position) 
 		end
 
 		if zombieData.State == "Idle" then
-			if tick() - zombieData.StateTimer > math.random(2, 4) then
+			if currentTime - zombieData.StateTimer > math.random(2, 4) then
 				zombieData.State = "Walk"
 				
 				if zombieData.MobConfig.AnimType == "Dual" then
@@ -280,7 +284,7 @@ local function UpdateZombieLogic(zombieData)
 		elseif zombieData.State == "Walk" then
 			local distanceToTarget = (zombieData.RootPart.Position - zombieData.WalkTarget).Magnitude
 
-			if distanceToTarget < 3 or (tick() - zombieData.StateTimer > 10) then
+			if distanceToTarget < 3 or (currentTime - zombieData.StateTimer > 10) then
 				zombieData.State = "Idle"
 				if zombieData.MobConfig.AnimType == "Dual" then
 					zombieData.WalkTrack:Stop()
@@ -288,7 +292,7 @@ local function UpdateZombieLogic(zombieData)
 				elseif zombieData.MobConfig.AnimType == "Single" then
 					zombieData.MainTrack:AdjustSpeed(zombieData.BaseSpeed / REFERENCE_WALK_SPEED)
 				end
-				zombieData.StateTimer = tick()
+				zombieData.StateTimer = currentTime
 			end
 		end
 	end
@@ -313,14 +317,23 @@ end
 -- 2. Bucle infinito del "Cerebro" (Se ejecuta 10 veces por segundo)
 task.spawn(function()
 	while task.wait(0.1) do
-		for i = #activeZombies, 1, -1 do
+		-- Cachear valores que no cambian durante este ciclo
+		local currentTime = tick()
+		local cachedPlayers = Players:GetPlayers()
+
+		local n = #activeZombies
+		local i = 1
+		while i <= n do
 			local zombieData = activeZombies[i]
 
 			if zombieData.Model.Parent and zombieData.Humanoid.Health > 0 then
-				UpdateZombieLogic(zombieData)
+				UpdateZombieLogic(zombieData, currentTime, cachedPlayers)
+				i = i + 1
 			else
-				-- El zombi murió, lo removemos de la tabla para liberar memoria
-				table.remove(activeZombies, i)
+				-- Swap-and-pop: O(1) en lugar de O(n)
+				activeZombies[i] = activeZombies[n]
+				activeZombies[n] = nil
+				n = n - 1
 			end
 		end
 	end

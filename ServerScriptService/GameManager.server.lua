@@ -5,6 +5,7 @@ local ServerStorage = game:GetService("ServerStorage")
 
 local basesFolder = Workspace:WaitForChild("Bases")
 local DataManager = require(game:GetService("ServerScriptService"):WaitForChild("DataManager"))
+local SoundManager = require(game:GetService("ServerScriptService"):WaitForChild("SoundManager"))
 
 local COSTO_BASE = 500
 local ALTURA_POR_NIVEL = 15 
@@ -24,6 +25,10 @@ local function ExpandBase(player, base, promptMejora, fromSave)
 
 		local nuevoNivel = nivelActual + 1
 		base:SetAttribute("Nivel", nuevoNivel)
+		
+		if not fromSave then
+			SoundManager:PlayLocalSound("ComprarMejora", player)
+		end
 		
 		if not fromSave and DataManager:Get(player) then
 			DataManager:Get(player).BaseNivel = nuevoNivel
