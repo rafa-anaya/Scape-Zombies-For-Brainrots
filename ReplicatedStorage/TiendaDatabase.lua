@@ -30,6 +30,25 @@ local TiendaDatabase = {
 		Multiplicador = 2.0, -- El precio se duplica (es una mejora muy fuerte)
 		Aumento = 1,
 		Atributo = "CargaMaxima"
+	},
+
+	-- =====================================
+	-- TIENDA ESPECIAL (VIP y SIGMA)
+	-- =====================================
+	["Vip"] = {
+		TextoBase = "Pase VIP (Sesión)",
+		PrecioBase = 5000, -- Precio alto
+		Multiplicador = 1.0, -- Solo se compra 1 vez por sesión (o no afecta si lo compra de nuevo)
+		Aumento = 0,
+		Atributo = "VIP_Status"
+	},
+
+	["SpawnSigma"] = {
+		TextoBase = "Lanzar Zombis Sigma",
+		PrecioBase = 10000, -- Muy caro
+		Multiplicador = 1.0, -- Costo estático
+		Aumento = 0,
+		Atributo = "SigmaEvent"
 	}
 }
 
