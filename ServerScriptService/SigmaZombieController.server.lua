@@ -35,6 +35,16 @@ local function GetRandomPointInZone(zonePart)
 	return randomPointCFrame.Position
 end
 
+local function IsValidTarget(player, zonePart)
+	local character = player.Character
+	if not character then return false end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local hum = character:FindFirstChild("Humanoid")
+	if not root or not hum or hum.Health <= 0 then return false end
+	if zonePart and not IsPointInZone(root.Position, zonePart) then return false end
+	return true
+end
+
 local function getPopulatedZones()
 	local activePlayers = Players:GetPlayers()
 	local zoneCounts = {}
@@ -42,16 +52,20 @@ local function getPopulatedZones()
 	for zoneName, config in pairs(ZoneData) do
 		local count = 0
 		for _, player in ipairs(activePlayers) do
-			if player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
-				if IsPointInZone(player.Character.HumanoidRootPart.Position, config.AreaPart) then
-					count = count + 1
-				end
+			if IsValidTarget(player, config.AreaPart) then
+				count = count + 1
 			end
 		end
-		table.insert(zoneCounts, {Name = zoneName, Part = config.AreaPart, Count = count})
+		-- Se añade RandomSort para desempatar aleatoriamente si tienen la misma cantidad (ej. 0 == 0)
+		table.insert(zoneCounts, {Name = zoneName, Part = config.AreaPart, Count = count, RandomSort = math.random()})
 	end
 
-	table.sort(zoneCounts, function(a, b) return a.Count > b.Count end)
+	table.sort(zoneCounts, function(a, b) 
+		if a.Count == b.Count then
+			return a.RandomSort > b.RandomSort
+		end
+		return a.Count > b.Count 
+	end)
 	return zoneCounts
 end
 
@@ -61,15 +75,13 @@ local function getTargetInZone(zonePart)
 	local closestDist = math.huge
 
 	for _, player in ipairs(activePlayers) do
-		if player.Character and player.Character:FindFirstChild("HumanoidRootPart") and player.Character.Humanoid.Health > 0 then
+		if IsValidTarget(player, zonePart) then
 			local root = player.Character.HumanoidRootPart
-			if IsPointInZone(root.Position, zonePart) then
-				-- Usamos distancia sin raycast (ve todo en su zona territorial)
-				local dist = (root.Position - zonePart.Position).Magnitude
-				if dist < closestDist then
-					closestDist = dist
-					closestPlayer = player.Character
-				end
+			-- Usamos distancia sin raycast (ve todo en su zona territorial)
+			local dist = (root.Position - zonePart.Position).Magnitude
+			if dist < closestDist then
+				closestDist = dist
+				closestPlayer = player.Character
 			end
 		end
 	end
