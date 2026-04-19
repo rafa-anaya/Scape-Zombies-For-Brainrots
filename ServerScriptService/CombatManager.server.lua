@@ -2,8 +2,8 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
-local Debris = game:GetService("Debris") -- Sirve para eliminar objetos temporalmente sin trabar el código
-local SoundManager = require(game:GetService("ServerScriptService"):WaitForChild("SoundManager"))
+local Debris = game:GetService("Debris") 
+local NetworkManager = require(game:GetService("ReplicatedStorage"):WaitForChild("NetworkManager"))
 
 local EventoBateo = ReplicatedStorage:WaitForChild("EventoBateo")
 local animacionCargar = ReplicatedStorage:WaitForChild("AnimacionCargar")
@@ -142,8 +142,9 @@ EventoBateo.OnServerEvent:Connect(function(attackerPlayer)
 
 				if victimPlayer then
 					-- ESCENARIO 1: Le pegamos a un JUGADOR
-					SoundManager:PlayLocalSound("RecibirDano", victimPlayer)
+					NetworkManager.S2C_PlaySound:FireClient(victimPlayer, "RecibirDano")
 					soltarBrainrots(victimPlayer, modeloVictima)
+					aplicarFeedbackVisual(modeloVictima)
 				else
 					-- ESCENARIO 2: Le pegamos a un NPC (Zombies en el futuro)
 					-- Aquí bajaremos la vida del Zombie más adelante.
@@ -160,25 +161,59 @@ end)
 local ServerStorage = game:GetService("ServerStorage")
 local EventoAtaqueZombie = ServerStorage:WaitForChild("EventoAtaqueZombie")
 
+local lastZombieHit = {}
+local ZOMBIE_COOLDOWN = 1.5
+
+local function handleZombieHit(victimPlayer, char)
+	local now = tick()
+	local lastHit = lastZombieHit[victimPlayer.UserId] or 0
+	if now - lastHit < ZOMBIE_COOLDOWN then return end
+	lastZombieHit[victimPlayer.UserId] = now
+
+	-- Robo forzado
+	soltarBrainrots(victimPlayer, char)
+
+	-- Feedback instantáneo
+	aplicarFeedbackVisual(char)
+	NetworkManager.S2C_PlaySound:FireClient(victimPlayer, "RecibirDano")
+
+	-- Penalización de dinero: pierde la mitad
+	local leaderstats = victimPlayer:FindFirstChild("leaderstats")
+	if leaderstats then
+		local dinero = leaderstats:FindFirstChild("Dinero")
+		if dinero then
+			dinero.Value = math.floor(dinero.Value / 2)
+		end
+	end
+
+	-- Delay interactivo antes del Respawn (Congelarlo)
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if hrp then hrp.Anchored = true end
+	
+	task.delay(1.5, function()
+		if victimPlayer.Parent then
+			victimPlayer:LoadCharacter()
+		end
+	end)
+end
+
+-- Entrada Autoritaria (Cliente reporta el impacto)
+NetworkManager.C2S_ZombieAttack.OnServerEvent:Connect(function(victimPlayer, zombieModel)
+	local char = victimPlayer.Character
+	if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+	if not zombieModel or not zombieModel:FindFirstChild("HumanoidRootPart") then return end
+	
+	-- Sanity Check para evitar exploits
+	local dist = (char.HumanoidRootPart.Position - zombieModel.HumanoidRootPart.Position).Magnitude
+	if dist > 15 then return end 
+	
+	handleZombieHit(victimPlayer, char)
+end)
+
+-- Fallback (Mantenido para casos extremos pero ya no convocado desde ZombieController)
 EventoAtaqueZombie.Event:Connect(function(victimCharacter)
 	local victimPlayer = Players:GetPlayerFromCharacter(victimCharacter)
-
 	if victimPlayer then
-		-- Reutilizamos la lógica exacta del robo entre jugadores
-		soltarBrainrots(victimPlayer, victimCharacter)
-
-		SoundManager:PlayLocalSound("RecibirDano", victimPlayer)
-
-		-- Penalización de dinero: pierde la mitad
-		local leaderstats = victimPlayer:FindFirstChild("leaderstats")
-		if leaderstats then
-			local dinero = leaderstats:FindFirstChild("Dinero")
-			if dinero then
-				dinero.Value = math.floor(dinero.Value / 2)
-			end
-		end
-
-		-- Respawnear al jugador instantáneamente (GameManager lo enviará a su base automáticamente)
-		victimPlayer:LoadCharacter()
+		handleZombieHit(victimPlayer, victimCharacter)
 	end
 end)

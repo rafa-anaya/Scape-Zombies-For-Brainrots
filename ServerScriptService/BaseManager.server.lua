@@ -3,7 +3,7 @@ local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local DataManager = require(game:GetService("ServerScriptService"):WaitForChild("DataManager"))
-local SoundManager = require(game:GetService("ServerScriptService"):WaitForChild("SoundManager"))
+local NetworkManager = require(game:GetService("ReplicatedStorage"):WaitForChild("NetworkManager"))
 
 local basesFolder = Workspace:WaitForChild("Bases")
 local prefabsFolder = ReplicatedStorage:WaitForChild("Brainrots_Prefabs")
@@ -119,7 +119,7 @@ local function dejarBrainrot(player, plataforma, base)
 				if pComprar then pComprar.ActionText = "Comprar ($" .. (datos.ValorVenta * MULTIPLICADOR_ROBO) .. ")" end
 			end
 			
-			SoundManager:PlayLocalSound("DejarBrainrot", player)
+			NetworkManager.S2C_PlaySound:FireClient(player, "DejarBrainrot")
 			
 			local profileData = DataManager:Get(player)
 			local gID = plataforma:GetAttribute("GlobalID")
@@ -172,7 +172,7 @@ local function recogerBrainrot(player, plataforma, base)
 			plataforma:SetAttribute("Ocupado", false)
 			player:SetAttribute("CargaActual", cargaActual + 1)
 			
-			SoundManager:PlayLocalSound("RecogerBrainrot", player)
+			NetworkManager.S2C_PlaySound:FireClient(player, "RecogerBrainrot")
 			
 			local profileData = DataManager:Get(player)
 			local gID = plataforma:GetAttribute("GlobalID")
@@ -273,7 +273,7 @@ local function comprarBrainrot(player, plataforma, base)
 		plataforma:SetAttribute("Ocupado", false)
 		player:SetAttribute("CargaActual", cargaActual + 1)
 
-		SoundManager:PlayLocalSound("ComprarBrainrot", player)
+		NetworkManager.S2C_PlaySound:FireClient(player, "ComprarBrainrot")
 
 		if cargaActual == 0 then
 			reproducirAnimacion(character)

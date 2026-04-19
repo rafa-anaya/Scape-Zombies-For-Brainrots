@@ -185,34 +185,8 @@ local function UpdateZombieLogic(zombieData, currentTime, cachedPlayers)
 	if not zombieData.Model.Parent or zombieData.Humanoid.Health <= 0 then return end
 	
 	-- =========================================================================
-	-- LÓGICA UNIVERSAL DE ATAQUE (Ignora el estado y el campo de visión)
-	-- =========================================================================
-	if currentTime - zombieData.UltimoAtaque >= COOLDOWN_ATAQUE then
-		-- Revisamos a todos los jugadores del servidor (lista cacheada)
-		for _, player in ipairs(cachedPlayers) do
-			local character = player.Character
-			if character and character:FindFirstChild("Humanoid") and character.Humanoid.Health > 0 then
-				local playerRoot = character:FindFirstChild("HumanoidRootPart")
-				if playerRoot then
-					local posZombie = zombieData.RootPart.Position
-					local posJugador = playerRoot.Position
-
-					-- Distancia XZ con aritmética pura (sin crear Vector3, sin raíz cuadrada)
-					local dx = posZombie.X - posJugador.X
-					local dz = posZombie.Z - posJugador.Z
-					local distSq = dx * dx + dz * dz
-
-					-- Comparamos contra el cuadrado de la distancia (evitamos sqrt)
-					if distSq <= DISTANCIA_ATAQUE_INDIRECTO_SQ then
-						zombieData.UltimoAtaque = currentTime
-						-- Disparamos el evento pasando el character del jugador
-						EventoAtaqueZombie:Fire(character)
-						break -- Evita golpear a varios jugadores en el mismo milisegundo
-					end
-				end
-			end
-		end
-	end
+	-- (OPTIMIZACIÓN: La lógica y detección de contacto pasaron a cargo de ZombieHitDetector.client.lua
+	-- para eliminar la latencia. Este script ahora sólo guía el comportamiento y animaciones de persecusión).
 	-- =========================================================================
 
 	local targetPlayer = FindVisibleTarget(zombieData, cachedPlayers)
