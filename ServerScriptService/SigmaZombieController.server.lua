@@ -110,9 +110,25 @@ end
 local function SpawnSigmaZombie(zonePart)
 	local zombieModel = template:Clone()
 	zombieModel.Name = "SigmaZombie_" .. math.random(1000, 9999)
-	local humanoid = zombieModel:WaitForChild("Humanoid")
-	local rootPart = zombieModel:WaitForChild("HumanoidRootPart")
-	local animator = humanoid:WaitForChild("Animator")
+	
+	-- Se usa FindFirstChild evitando Infinite Yield en clones (ya que si no está al clonar, nunca estará)
+	local humanoid = zombieModel:FindFirstChildOfClass("Humanoid") or zombieModel:WaitForChild("Humanoid", 3)
+	local rootPart = zombieModel.PrimaryPart or zombieModel:FindFirstChild("HumanoidRootPart") or zombieModel:FindFirstChild("Torso") or zombieModel:FindFirstChild("UpperTorso") or zombieModel:FindFirstChild("Head")
+
+	if not humanoid or not rootPart then
+		warn("ERROR EN SIGMA ZOMBIE: El modelo " .. template.Name .. " no tiene Humanoid o RootPart válido.")
+		zombieModel:Destroy()
+		return
+	end
+
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = humanoid
+	end
+
+	-- Forzar que la pieza encontrada sea el PrimaryPart para evitar crasheos con SetPrimaryPartCFrame
+	zombieModel.PrimaryPart = rootPart
 
 	humanoid.WalkSpeed = SIGMA_BASE_SPEED
 
