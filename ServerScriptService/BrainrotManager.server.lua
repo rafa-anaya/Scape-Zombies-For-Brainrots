@@ -52,6 +52,80 @@ local function girarRuletaDeProbabilidad(lootTable)
 	end
 end
 
+local function generarLootTableParaZona(tierZona)
+	local lootTable = {}
+	for idModelo, config in pairs(BrainrotDatabase) do
+		local rareza = config.Rareza or 1
+		local diferencia = rareza - tierZona
+
+		local peso = 0
+		if diferencia > 5 then
+			peso = 0 -- Imposible o muy raro
+		elseif diferencia > 0 then
+			-- Es más raro que la zona
+			peso = math.max(1, 20 / (diferencia * 2))
+		elseif diferencia == 0 then
+			-- Tier perfecto
+			peso = 100
+		else
+			-- El brainrot es de menor tier que la zona.
+			peso = math.max(10, 50 - math.abs(diferencia) * 5)
+		end
+
+		if peso > 0 then
+			lootTable[idModelo] = peso
+		end
+	end
+	
+	-- Fallback de seguridad por si acaso
+	if next(lootTable) == nil then
+		lootTable["Brainrots_Chimpansini_Bananini"] = 100
+	end
+
+	return lootTable
+end
+
+local function crearUIBrainrot(brainrotFisico, configBrainrot)
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "BrainrotUI"
+	billboard.Size = UDim2.new(4, 0, 3, 0)
+	billboard.StudsOffset = Vector3.new(0, 3, 0) 
+	billboard.AlwaysOnTop = true
+	billboard.MaxDistance = 150
+
+	local valorLabel = Instance.new("TextLabel")
+	valorLabel.Name = "Valor"
+	valorLabel.Size = UDim2.new(1, 0, 0.6, 0)
+	valorLabel.Position = UDim2.new(0, 0, 0, 0)
+	valorLabel.BackgroundTransparency = 1
+	valorLabel.Text = "$" .. tostring(configBrainrot.ValorVenta)
+	valorLabel.TextColor3 = Color3.fromRGB(85, 255, 127) 
+	valorLabel.TextScaled = true
+	valorLabel.Font = Enum.Font.FredokaOne
+	valorLabel.Parent = billboard
+
+	local tiempoLabel = Instance.new("TextLabel")
+	tiempoLabel.Name = "Tiempo"
+	tiempoLabel.Size = UDim2.new(1, 0, 0.4, 0)
+	tiempoLabel.Position = UDim2.new(0, 0, 0.6, 0)
+	tiempoLabel.BackgroundTransparency = 1
+	tiempoLabel.Text = (configBrainrot.TiempoVida or 30) .. "s"
+	tiempoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	tiempoLabel.TextScaled = true
+	tiempoLabel.Font = Enum.Font.SourceSansBold
+	tiempoLabel.Parent = billboard
+
+	local part = brainrotFisico
+	if brainrotFisico:IsA("Model") then
+		part = brainrotFisico.PrimaryPart or brainrotFisico:FindFirstChildWhichIsA("BasePart")
+	end
+	if part then
+		billboard.Parent = part
+	end
+
+	return tiempoLabel
+end
+
 -- ==========================================
 -- 3. ANIMACIÓN
 -- ==========================================
@@ -124,6 +198,9 @@ local function cargarBrainrot(player, brainrotFisico, zonaPart)
 	weld.Part1 = piezaFisica
 	weld.Parent = piezaFisica
 
+	local ui = piezaFisica:FindFirstChild("BrainrotUI")
+	if ui then ui:Destroy() end
+
 	brainrotFisico.Name = "BrainrotCargado"
 	brainrotFisico.Parent = character 
 
@@ -137,11 +214,15 @@ end
 -- ==========================================
 -- 5. SPAWNER POR ZONA
 -- ==========================================
-local function spawnBrainrotEnZona(zonaPart, configZona)
+local function spawnBrainrotEnZona(zonaPart, configZona, tierZona)
 	if activosPorZona[zonaPart] >= configZona.MaxActivos then return end
 
-	local idGanador = girarRuletaDeProbabilidad(configZona.LootTable)
+	local lootTable = generarLootTableParaZona(tierZona)
+	local idGanador = girarRuletaDeProbabilidad(lootTable)
 	if not idGanador then return end
+
+	local configBrainrot = BrainrotDatabase[idGanador]
+	if not configBrainrot then return end
 
 	local prefab = prefabsFolder:FindFirstChild(idGanador)
 	if not prefab then return end
@@ -179,6 +260,32 @@ local function spawnBrainrotEnZona(zonaPart, configZona)
 	nuevoBrainrot.Parent = Workspace
 	activosPorZona[zonaPart] += 1
 
+	local tiempoLabel = crearUIBrainrot(nuevoBrainrot, configBrainrot)
+
+	task.spawn(function()
+		local tiempoRestante = configBrainrot.TiempoVida or 30
+		while tiempoRestante > 0 do
+			if nuevoBrainrot.Name == "BrainrotCargado" or not nuevoBrainrot.Parent then
+				return -- Cancelar si se recogió o se eliminó de otra forma
+			end
+
+			if tiempoLabel and tiempoLabel.Parent then
+				tiempoLabel.Text = tiempoRestante .. "s"
+				if tiempoRestante <= 5 then
+					tiempoLabel.TextColor3 = Color3.fromRGB(255, 85, 85) -- Rojo cuando expira
+				end
+			end
+
+			task.wait(1)
+			tiempoRestante -= 1
+		end
+
+		if nuevoBrainrot.Name ~= "BrainrotCargado" and nuevoBrainrot.Parent then
+			nuevoBrainrot:Destroy()
+			activosPorZona[zonaPart] -= 1
+		end
+	end)
+
 	local prompt = nuevoBrainrot:FindFirstChildWhichIsA("ProximityPrompt", true)
 	if prompt then
 		prompt.Triggered:Connect(function(player)
@@ -195,11 +302,13 @@ local function iniciarRelojDeZona(zonaPart)
 	local configZona = ZonasDatabase[zonaPart.Name]
 	if not configZona then return end
 
+	local tierZona = tonumber(string.match(zonaPart.Name, "%d+")) or 1
+
 	activosPorZona[zonaPart] = 0
 	task.spawn(function()
 		while true do
 			task.wait(configZona.FrecuenciaSpawn)
-			spawnBrainrotEnZona(zonaPart, configZona)
+			spawnBrainrotEnZona(zonaPart, configZona, tierZona)
 		end
 	end)
 end
