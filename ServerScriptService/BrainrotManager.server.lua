@@ -234,8 +234,8 @@ local function cargarBrainrot(player, brainrotFisico, zonaPart)
 	local prompt = brainrotFisico:FindFirstChildWhichIsA("ProximityPrompt", true)
 	if prompt then prompt.Enabled = false end 
 
-	-- Preparamos el objeto para ser cargado
-	configurarFisicasBrainrot(brainrotFisico, false, true)
+	-- Preparamos y movemos el objeto completo antes de desanclarlo.
+	configurarFisicasBrainrot(brainrotFisico, true, true)
 	soldarGeometriaAlPrincipal(brainrotFisico)
 
 	-- LÓGICA SEGURA PARA MODELS Y MESHPARTS
@@ -246,6 +246,7 @@ local function cargarBrainrot(player, brainrotFisico, zonaPart)
 
 	-- Movemos el objeto entero (sea Model, Part o MeshPart con piezas hijas)
 	posicionarBrainrot(brainrotFisico, head.CFrame * CFrame.new(0, alturaExtra, 0))
+	configurarFisicasBrainrot(brainrotFisico, false, true)
 
 	local weld = Instance.new("WeldConstraint")
 	weld.Name = "BrainrotCarryWeld"

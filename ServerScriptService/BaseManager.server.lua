@@ -14,6 +14,107 @@ local TIEMPO_PASIVO = 3
 local MARGEN_ALTURA = 1 
 local MULTIPLICADOR_ROBO = 2 
 
+local function obtenerPartesFisicas(instancia)
+	local partes = {}
+	if instancia:IsA("BasePart") then
+		table.insert(partes, instancia)
+	end
+
+	for _, descendiente in ipairs(instancia:GetDescendants()) do
+		if descendiente:IsA("BasePart") then
+			table.insert(partes, descendiente)
+		end
+	end
+
+	return partes
+end
+
+local function obtenerPiezaPrincipal(brainrot)
+	if brainrot:IsA("BasePart") then
+		return brainrot
+	end
+
+	if brainrot:IsA("Model") then
+		local piezaPrincipal = brainrot.PrimaryPart or brainrot:FindFirstChildWhichIsA("BasePart", true)
+		if piezaPrincipal and not brainrot.PrimaryPart then
+			brainrot.PrimaryPart = piezaPrincipal
+		end
+		return piezaPrincipal
+	end
+end
+
+local function configurarFisicasBrainrot(brainrot, anchored, massless)
+	for _, pieza in ipairs(obtenerPartesFisicas(brainrot)) do
+		pieza.Anchored = anchored
+		pieza.CanCollide = false
+		pieza.Massless = massless
+	end
+end
+
+local function soldarGeometriaAlPrincipal(brainrot)
+	local piezaPrincipal = obtenerPiezaPrincipal(brainrot)
+	if not piezaPrincipal then return end
+
+	local partes = obtenerPartesFisicas(brainrot)
+	if #partes <= 1 then return end
+
+	for _, pieza in ipairs(partes) do
+		if pieza ~= piezaPrincipal then
+			local weldExistente = pieza:FindFirstChild("BrainrotGeometryWeld")
+			if not weldExistente then
+				local weld = Instance.new("WeldConstraint")
+				weld.Name = "BrainrotGeometryWeld"
+				weld.Part0 = piezaPrincipal
+				weld.Part1 = pieza
+				weld.Parent = pieza
+			end
+		end
+	end
+end
+
+local function posicionarBrainrot(brainrot, targetCFrame)
+	if brainrot:IsA("Model") then
+		brainrot:PivotTo(targetCFrame)
+		return
+	end
+
+	local piezaPrincipal = obtenerPiezaPrincipal(brainrot)
+	if not piezaPrincipal then return end
+
+	local cframeOriginal = piezaPrincipal.CFrame
+	for _, pieza in ipairs(obtenerPartesFisicas(brainrot)) do
+		local offsetRelativo = cframeOriginal:ToObjectSpace(pieza.CFrame)
+		pieza.CFrame = targetCFrame * offsetRelativo
+	end
+end
+
+local function eliminarWeldCarga(brainrot)
+	local weldCarga = brainrot:FindFirstChild("BrainrotCarryWeld", true)
+	if weldCarga then
+		weldCarga:Destroy()
+	end
+end
+
+local function eliminarWeldsGeometria(brainrot)
+	for _, descendiente in ipairs(brainrot:GetDescendants()) do
+		if descendiente:IsA("WeldConstraint") and descendiente.Name == "BrainrotGeometryWeld" then
+			descendiente:Destroy()
+		end
+	end
+end
+
+local function eliminarWeldsConectadosAParte(brainrot, parteConectada)
+	if not parteConectada then return end
+
+	for _, descendiente in ipairs(brainrot:GetDescendants()) do
+		if descendiente:IsA("WeldConstraint") and descendiente.Name ~= "BrainrotGeometryWeld" then
+			if descendiente.Part0 == parteConectada or descendiente.Part1 == parteConectada then
+				descendiente:Destroy()
+			end
+		end
+	end
+end
+
 local function detenerAnimacion(character)
 	local humanoid = character:FindFirstChild("Humanoid")
 	if humanoid then
@@ -47,21 +148,15 @@ local function spawnBrainrotOnPlatform(plataforma, idOriginal)
 	brainrot.Name = "BrainrotCargado"
 	brainrot:SetAttribute("ID_Original", idOriginal)
 	
-	local alturaObjeto = 2
-	if brainrot:IsA("Model") and brainrot.PrimaryPart then
-		alturaObjeto = brainrot.PrimaryPart.Size.Y
-	elseif brainrot:IsA("BasePart") then
-		alturaObjeto = brainrot.Size.Y
-	end
+	local piezaFisica = obtenerPiezaPrincipal(brainrot)
+	if not piezaFisica then return end
 	
+	local alturaObjeto = piezaFisica.Size.Y
 	local alturaExtra = (plataforma.Size.Y / 2) + (alturaObjeto / 2) + MARGEN_ALTURA
 	local targetCFrame = CFrame.new(plataforma.Position + Vector3.new(0, alturaExtra, 0))
-	brainrot:PivotTo(targetCFrame)
-
-	for _, pieza in ipairs(brainrot:GetDescendants()) do
-		if pieza:IsA("BasePart") then pieza.Anchored = true end
-	end
-	if brainrot:IsA("BasePart") then brainrot.Anchored = true end
+	configurarFisicasBrainrot(brainrot, true, false)
+	soldarGeometriaAlPrincipal(brainrot)
+	posicionarBrainrot(brainrot, targetCFrame)
 
 	brainrot.Parent = plataforma 
 	plataforma:SetAttribute("Ocupado", true)
@@ -87,26 +182,22 @@ local function dejarBrainrot(player, plataforma, base)
 		local brainrot = character:FindFirstChild("BrainrotCargado")
 
 		if brainrot then
-			local weld = brainrot:FindFirstChildWhichIsA("WeldConstraint")
-			if weld then weld:Destroy() end
+			eliminarWeldCarga(brainrot)
+			eliminarWeldsConectadosAParte(brainrot, character:FindFirstChild("Head"))
 
-			local alturaObjeto = 2
-			if brainrot:IsA("Model") and brainrot.PrimaryPart then
-				alturaObjeto = brainrot.PrimaryPart.Size.Y
-			elseif brainrot:IsA("BasePart") then
-				alturaObjeto = brainrot.Size.Y
-			end
+			local piezaFisica = obtenerPiezaPrincipal(brainrot)
+			if not piezaFisica then return end
 
+			local alturaObjeto = piezaFisica.Size.Y
 			local alturaExtra = (plataforma.Size.Y / 2) + (alturaObjeto / 2) + MARGEN_ALTURA
 			local targetCFrame = CFrame.new(plataforma.Position + Vector3.new(0, alturaExtra, 0))
-			brainrot:PivotTo(targetCFrame)
-
-			for _, pieza in ipairs(brainrot:GetDescendants()) do
-				if pieza:IsA("BasePart") then pieza.Anchored = true end
-			end
-			if brainrot:IsA("BasePart") then brainrot.Anchored = true end
-
+			configurarFisicasBrainrot(brainrot, true, false)
+			eliminarWeldsGeometria(brainrot)
 			brainrot.Parent = plataforma 
+			posicionarBrainrot(brainrot, targetCFrame)
+			soldarGeometriaAlPrincipal(brainrot)
+			configurarFisicasBrainrot(brainrot, true, false)
+
 			plataforma:SetAttribute("Ocupado", true)
 			player:SetAttribute("CargaActual", cargaActual - 1)
 
@@ -144,29 +235,26 @@ local function recogerBrainrot(player, plataforma, base)
 		local brainrot = plataforma:FindFirstChild("BrainrotCargado")
 		if brainrot then
 			local character = player.Character
+			if not character then return end
 			local head = character:FindFirstChild("Head")
+			if not head then return end
 
-			for _, pieza in ipairs(brainrot:GetDescendants()) do
-				if pieza:IsA("BasePart") then pieza.Anchored = false end
-			end
-			if brainrot:IsA("BasePart") then brainrot.Anchored = false end
+			local piezaFisica = obtenerPiezaPrincipal(brainrot)
+			if not piezaFisica then return end
 
-			local alturaObjeto = 2
-			if brainrot:IsA("Model") and brainrot.PrimaryPart then
-				alturaObjeto = brainrot.PrimaryPart.Size.Y
-			elseif brainrot:IsA("BasePart") then
-				alturaObjeto = brainrot.Size.Y
-			end
+			configurarFisicasBrainrot(brainrot, true, true)
+			soldarGeometriaAlPrincipal(brainrot)
 
+			local alturaObjeto = piezaFisica.Size.Y
 			local alturaExtra = (head.Size.Y / 2) + (alturaObjeto / 2) + 0.5 
-			brainrot:PivotTo(head.CFrame * CFrame.new(0, alturaExtra, 0))
-
-			local piezaFisica = brainrot:IsA("Model") and (brainrot.PrimaryPart or brainrot:FindFirstChildWhichIsA("BasePart")) or brainrot
+			posicionarBrainrot(brainrot, head.CFrame * CFrame.new(0, alturaExtra, 0))
+			configurarFisicasBrainrot(brainrot, false, true)
 
 			local weld = Instance.new("WeldConstraint")
+			weld.Name = "BrainrotCarryWeld"
 			weld.Part0 = head
 			weld.Part1 = piezaFisica
-			weld.Parent = piezaFisica
+			weld.Parent = brainrot:IsA("Model") and brainrot or piezaFisica
 			brainrot.Parent = character 
 
 			plataforma:SetAttribute("Ocupado", false)
@@ -222,6 +310,14 @@ local function comprarBrainrot(player, plataforma, base)
 		local brainrot = plataforma:FindFirstChild("BrainrotCargado")
 		if not brainrot then return end
 
+		local character = player.Character
+		if not character then return end
+		local head = character:FindFirstChild("Head")
+		if not head then return end
+
+		local piezaFisica = obtenerPiezaPrincipal(brainrot)
+		if not piezaFisica then return end
+
 		local idOriginal = brainrot:GetAttribute("ID_Original")
 		local datos = BrainrotDatabase[idOriginal]
 		local precioRobo = datos and (datos.ValorVenta * MULTIPLICADOR_ROBO) or 100
@@ -243,31 +339,19 @@ local function comprarBrainrot(player, plataforma, base)
 				ownerProfile.PlataformasOcupadas[gID] = nil
 			end
 		end
+		configurarFisicasBrainrot(brainrot, true, true)
+		soldarGeometriaAlPrincipal(brainrot)
 
-		local character = player.Character
-		local head = character:FindFirstChild("Head")
-
-		for _, pieza in ipairs(brainrot:GetDescendants()) do
-			if pieza:IsA("BasePart") then pieza.Anchored = false end
-		end
-		if brainrot:IsA("BasePart") then brainrot.Anchored = false end
-
-		local alturaObjeto = 2
-		if brainrot:IsA("Model") and brainrot.PrimaryPart then
-			alturaObjeto = brainrot.PrimaryPart.Size.Y
-		elseif brainrot:IsA("BasePart") then
-			alturaObjeto = brainrot.Size.Y
-		end
-
+		local alturaObjeto = piezaFisica.Size.Y
 		local alturaExtra = (head.Size.Y / 2) + (alturaObjeto / 2) + 0.5 
-		brainrot:PivotTo(head.CFrame * CFrame.new(0, alturaExtra, 0))
-
-		local piezaFisica = brainrot:IsA("Model") and (brainrot.PrimaryPart or brainrot:FindFirstChildWhichIsA("BasePart")) or brainrot
+		posicionarBrainrot(brainrot, head.CFrame * CFrame.new(0, alturaExtra, 0))
+		configurarFisicasBrainrot(brainrot, false, true)
 
 		local weld = Instance.new("WeldConstraint")
+		weld.Name = "BrainrotCarryWeld"
 		weld.Part0 = head
 		weld.Part1 = piezaFisica
-		weld.Parent = piezaFisica
+		weld.Parent = brainrot:IsA("Model") and brainrot or piezaFisica
 		brainrot.Parent = character 
 
 		plataforma:SetAttribute("Ocupado", false)

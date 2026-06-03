@@ -4,7 +4,7 @@ local BrainrotDatabase = {
 		NombreVisual = "Chimpansini",
 		ValorVenta = 50,
 		IngresoPasivo = 5,
-		Rareza = 1,
+		Rareza = 12,
 		TiempoVida = 30,
 		AnimacionID = nil
 	},
@@ -17,7 +17,7 @@ local BrainrotDatabase = {
 		TiempoVida = 30,
 		AnimacionID = nil 
 	},
-	
+
 	["Milk"] = {
 		NombreVisual = "Milk",
 		ValorVenta = 150,
@@ -31,44 +31,53 @@ local BrainrotDatabase = {
 		NombreVisual = "Strawberry",
 		ValorVenta = 400,
 		IngresoPasivo = 40,
-		Rareza = 8,
+		Rareza = 11,
 		TiempoVida = 30,
 		AnimacionID = nil 
 	},
-	
+
 	-- Nuevos Brainrots
 	["Bobrito_bandito_Baked"] = {
 		NombreVisual = "Bobrito",
-		ValorVenta = 1000,
+		ValorVenta = 350,
 		IngresoPasivo = 100,
-		Rareza = 12,
+		Rareza = 7,
 		TiempoVida = 25,
 		AnimacionID = nil 
 	},
 
 	["Bombardini_Guzini"] = {
 		NombreVisual = "Bombardini",
-		ValorVenta = 2500,
+		ValorVenta = 500,
 		IngresoPasivo = 250,
-		Rareza = 15,
+		Rareza = 11,
 		TiempoVida = 20,
 		AnimacionID = nil 
 	},
 
 	["Boneca_Ambalabu"] = {
 		NombreVisual = "Ambalabu",
-		ValorVenta = 5000,
-		IngresoPasivo = 500,
-		Rareza = 18,
+		ValorVenta = 700,
+		IngresoPasivo = 100,
+		Rareza = 8,
 		TiempoVida = 15,
 		AnimacionID = nil 
 	},
 
 	["bardino_cocodrillo"] = {
 		NombreVisual = "Bardino",
-		ValorVenta = 10000,
-		IngresoPasivo = 1000,
-		Rareza = 22,
+		ValorVenta = 1000,
+		IngresoPasivo = 150,
+		Rareza = 12,
+		TiempoVida = 10,
+		AnimacionID = nil 
+	},
+	
+	["Balerina"] = {
+		NombreVisual = "Bardino",
+		ValorVenta = 800,
+		IngresoPasivo = 200,
+		Rareza = 12,
 		TiempoVida = 10,
 		AnimacionID = nil 
 	}
