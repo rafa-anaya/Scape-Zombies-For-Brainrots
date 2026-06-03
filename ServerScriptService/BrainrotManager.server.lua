@@ -23,9 +23,84 @@ local BrainrotDatabase = require(ReplicatedStorage:WaitForChild("BrainrotDatabas
 local activosPorZona = {}   
 local animacionesActivas = {} 
 
+local function obtenerPartesFisicas(instancia)
+	local partes = {}
+	if instancia:IsA("BasePart") then
+		table.insert(partes, instancia)
+	end
+
+	for _, descendiente in ipairs(instancia:GetDescendants()) do
+		if descendiente:IsA("BasePart") then
+			table.insert(partes, descendiente)
+		end
+	end
+
+	return partes
+end
+
+local function obtenerPiezaPrincipal(brainrotFisico)
+	if brainrotFisico:IsA("BasePart") then
+		return brainrotFisico
+	end
+
+	if brainrotFisico:IsA("Model") then
+		local piezaPrincipal = brainrotFisico.PrimaryPart or brainrotFisico:FindFirstChildWhichIsA("BasePart", true)
+		if piezaPrincipal and not brainrotFisico.PrimaryPart then
+			brainrotFisico.PrimaryPart = piezaPrincipal
+		end
+		return piezaPrincipal
+	end
+end
+
+local function configurarFisicasBrainrot(brainrotFisico, anchored, massless)
+	for _, pieza in ipairs(obtenerPartesFisicas(brainrotFisico)) do
+		pieza.Anchored = anchored
+		pieza.CanCollide = false
+		pieza.Massless = massless
+		pieza.CollisionGroup = "Brainrots"
+	end
+end
+
+local function soldarGeometriaAlPrincipal(brainrotFisico)
+	local piezaPrincipal = obtenerPiezaPrincipal(brainrotFisico)
+	if not piezaPrincipal then return end
+
+	local partes = obtenerPartesFisicas(brainrotFisico)
+	if #partes <= 1 then return end
+
+	for _, pieza in ipairs(partes) do
+		if pieza ~= piezaPrincipal then
+			local weldExistente = pieza:FindFirstChild("BrainrotGeometryWeld")
+			if not weldExistente then
+				local weld = Instance.new("WeldConstraint")
+				weld.Name = "BrainrotGeometryWeld"
+				weld.Part0 = piezaPrincipal
+				weld.Part1 = pieza
+				weld.Parent = pieza
+			end
+		end
+	end
+end
+
 -- ==========================================
 -- 2. MATEMÁTICAS (RULETA Y POSICIÓN)
 -- ==========================================
+local function posicionarBrainrot(brainrotFisico, targetCFrame)
+	if brainrotFisico:IsA("Model") then
+		brainrotFisico:PivotTo(targetCFrame)
+		return
+	end
+
+	local piezaPrincipal = obtenerPiezaPrincipal(brainrotFisico)
+	if not piezaPrincipal then return end
+
+	local cframeOriginal = piezaPrincipal.CFrame
+	for _, pieza in ipairs(obtenerPartesFisicas(brainrotFisico)) do
+		local offsetRelativo = cframeOriginal:ToObjectSpace(pieza.CFrame)
+		pieza.CFrame = targetCFrame * offsetRelativo
+	end
+end
+
 local function obtenerPosicionAleatoria(zonaPart)
 	local size = zonaPart.Size
 	local cframe = zonaPart.CFrame
@@ -115,10 +190,7 @@ local function crearUIBrainrot(brainrotFisico, configBrainrot)
 	tiempoLabel.Font = Enum.Font.SourceSansBold
 	tiempoLabel.Parent = billboard
 
-	local part = brainrotFisico
-	if brainrotFisico:IsA("Model") then
-		part = brainrotFisico.PrimaryPart or brainrotFisico:FindFirstChildWhichIsA("BasePart")
-	end
+	local part = obtenerPiezaPrincipal(brainrotFisico)
 	if part then
 		billboard.Parent = part
 	end
@@ -154,49 +226,32 @@ local function cargarBrainrot(player, brainrotFisico, zonaPart)
 	local cargaMaxima = player:GetAttribute("CargaMaxima") or 1
 	if cargaActual >= cargaMaxima then return end
 
+	local piezaFisica = obtenerPiezaPrincipal(brainrotFisico)
+	if not piezaFisica then return end
+
 	player:SetAttribute("CargaActual", cargaActual + 1)
 
-	local prompt = brainrotFisico:FindFirstChildWhichIsA("ProximityPrompt")
+	local prompt = brainrotFisico:FindFirstChildWhichIsA("ProximityPrompt", true)
 	if prompt then prompt.Enabled = false end 
 
 	-- Preparamos el objeto para ser cargado
-	brainrotFisico.CanCollide = false 
-	brainrotFisico.Massless = true 
-	brainrotFisico.Anchored = false 
+	configurarFisicasBrainrot(brainrotFisico, false, true)
+	soldarGeometriaAlPrincipal(brainrotFisico)
 
 	-- LÓGICA SEGURA PARA MODELS Y MESHPARTS
-	local alturaObjeto = 2 
-	local piezaFisica = brainrotFisico 
-
-	if brainrotFisico:IsA("Model") then
-		if brainrotFisico.PrimaryPart then
-			alturaObjeto = brainrotFisico.PrimaryPart.Size.Y
-			piezaFisica = brainrotFisico.PrimaryPart
-		else
-			-- Si es un modelo pero olvidaste ponerle PrimaryPart
-			piezaFisica = brainrotFisico:FindFirstChildWhichIsA("BasePart")
-			if piezaFisica then alturaObjeto = piezaFisica.Size.Y end
-		end
-	elseif brainrotFisico:IsA("BasePart") then
-		-- Si es un MeshPart como "Cocky"
-		alturaObjeto = brainrotFisico.Size.Y
-		piezaFisica = brainrotFisico
-	end
+	local alturaObjeto = piezaFisica.Size.Y
 
 	-- Posicionamos sobre la cabeza usando la pieza segura
 	local alturaExtra = (head.Size.Y / 2) + (alturaObjeto / 2) + 0.5 
 
-	-- Movemos el objeto entero (sea Model o Part)
-	if brainrotFisico:IsA("Model") and brainrotFisico.PrimaryPart then
-		brainrotFisico:SetPrimaryPartCFrame(head.CFrame * CFrame.new(0, alturaExtra, 0))
-	else
-		brainrotFisico.CFrame = head.CFrame * CFrame.new(0, alturaExtra, 0)
-	end
+	-- Movemos el objeto entero (sea Model, Part o MeshPart con piezas hijas)
+	posicionarBrainrot(brainrotFisico, head.CFrame * CFrame.new(0, alturaExtra, 0))
 
 	local weld = Instance.new("WeldConstraint")
+	weld.Name = "BrainrotCarryWeld"
 	weld.Part0 = head
 	weld.Part1 = piezaFisica
-	weld.Parent = piezaFisica
+	weld.Parent = brainrotFisico:IsA("Model") and brainrotFisico or piezaFisica
 
 	local ui = piezaFisica:FindFirstChild("BrainrotUI")
 	if ui then ui:Destroy() end
@@ -231,30 +286,18 @@ local function spawnBrainrotEnZona(zonaPart, configZona, tierZona)
 	nuevoBrainrot:SetAttribute("ID_Original", idGanador) 
 
 	-- Asegurar físicas para todas las partes
-	for _, pieza in ipairs(nuevoBrainrot:GetDescendants()) do
-		if pieza:IsA("BasePart") then
-			pieza.Anchored = true
-			pieza.CanCollide = false
-			pieza.CollisionGroup = "Brainrots"
-		end
-	end
-	if nuevoBrainrot:IsA("BasePart") then
-		nuevoBrainrot.Anchored = true
-		nuevoBrainrot.CanCollide = false
-		nuevoBrainrot.CollisionGroup = "Brainrots"
-	end
+	configurarFisicasBrainrot(nuevoBrainrot, true, false)
+	soldarGeometriaAlPrincipal(nuevoBrainrot)
 
 	local posicionExacta = obtenerPosicionAleatoria(zonaPart)
 
 	-- Posicionamiento seguro
 	if nuevoBrainrot:IsA("Model") then
-		if nuevoBrainrot.PrimaryPart then
-			nuevoBrainrot:SetPrimaryPartCFrame(CFrame.new(posicionExacta.Position) * nuevoBrainrot.PrimaryPart.CFrame.Rotation)
-		else
-			nuevoBrainrot:MoveTo(posicionExacta.Position)
-		end
+		local piezaPrincipal = obtenerPiezaPrincipal(nuevoBrainrot)
+		local rotacion = piezaPrincipal and piezaPrincipal.CFrame.Rotation or CFrame.new()
+		posicionarBrainrot(nuevoBrainrot, CFrame.new(posicionExacta.Position) * rotacion)
 	elseif nuevoBrainrot:IsA("BasePart") then
-		nuevoBrainrot.CFrame = CFrame.new(posicionExacta.Position) * nuevoBrainrot.CFrame.Rotation
+		posicionarBrainrot(nuevoBrainrot, CFrame.new(posicionExacta.Position) * nuevoBrainrot.CFrame.Rotation)
 	end
 
 	nuevoBrainrot.Parent = Workspace
